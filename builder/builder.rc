@@ -1,0 +1,20 @@
+#include <winres.h>
+#include "../common/resource_ids.h"
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+PACKED_IDI_BUILDER_ICON ICON "assets\\icons\\packed.ico"
+
+// XPRESS-packed SFX template. It already contains the 7-Zip engine and is
+// unpacked on demand into the builder's private temporary directory, so the
+// builder does not embed a second copy of 7z.exe and 7z.dll.
+PACKED_IDR_BUILDER_SFX_TEMPLATE RCDATA "build\\res\\sfx_template.pkr"
+
+PACKED_IDR_BUILDER_ICON_FILE RCDATA "resources\\icon_file.png"
+PACKED_IDR_BUILDER_ICON_FOLDER RCDATA "resources\\icon_folder.png"
+PACKED_IDR_BUILDER_ICON_ARCHIVE RCDATA "resources\\icon_compressed_7z.png"
+PACKED_IDR_BUILDER_ICON_PACKED RCDATA "assets\\icons\\packed.ico"
+PACKED_IDR_BUILDER_ICON_SFX RCDATA "assets\\icons\\sfx.ico"
+PACKED_IDR_BUILDER_ICON_MAIN RCDATA "resources\\icon_main.png"
+
+PACKED_IDR_MANIFEST 24 "assets\\manifests\\builder.manifest"

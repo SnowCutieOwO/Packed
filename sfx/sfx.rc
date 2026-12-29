@@ -1,0 +1,14 @@
+#include <winres.h>
+#include "../common/resource_ids.h"
+
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+// The extractor's default icon is the box-plus-paper Packed artwork.  The
+// plain-box sfx.ico remains available as an explicit icon choice in builder.
+PACKED_IDI_SFX_ICON ICON "assets\\icons\\packed.ico"
+// XPRESS-packed by tools/rcpack.cpp and unpacked on demand into a private
+// temporary directory only when this SFX needs the embedded extraction engine.
+PACKED_IDR_SEVENZIP_EXE RCDATA "build\\res\\7z_exe.pkr"
+PACKED_IDR_SEVENZIP_DLL RCDATA "build\\res\\7z_dll.pkr"
+PACKED_IDR_LICENSE_TEXT RCDATA "third_party\\7zip\\License.txt"
+1 24 "assets\\manifests\\sfx.manifest"
