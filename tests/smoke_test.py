@@ -195,9 +195,14 @@ def main() -> int:
         )
         user32.ShowWindow(main_window, 9)
         user32.SetForegroundWindow(main_window)
-        time.sleep(0.3)
-        if not user32.IsWindowVisible(user32.GetDlgItem(main_window, 112)):
-            raise RuntimeError("Build button is missing")
+        # The window frame appears before the application has finished creating
+        # its first page.  Wait for a control from that page instead of assuming
+        # a fixed startup time (busy CI runners can take well over a second).
+        wait_for(
+            lambda: bool(user32.IsWindowVisible(user32.GetDlgItem(main_window, 112))),
+            15,
+            "builder controls",
+        )
         user32.PostMessageW(main_window, 0x0111, 112, 112)  # WM_COMMAND / IDC_BUILD
         output = WORK / "out" / "OptSmoke.exe"
         wait_for(lambda: output.exists() and output.stat().st_size > 500_000, 60, "SFX output")

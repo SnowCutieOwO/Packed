@@ -169,15 +169,46 @@ HWND BuilderApp::AddGroup(int id, const std::wstring& text, int x, int y, int w,
 // unused area to the right of the last tab and the outside shadow.
 LRESULT CALLBACK TopTabBackdropProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam,
                                     UINT_PTR, DWORD_PTR) {
-    LRESULT result = DefSubclassProc(hwnd, msg, wParam, lParam);
-    if (msg == WM_PAINT) {
+    // Never let the native hot/selected paint reach the screen directly: its
+    // caption is left-aligned, and the later centring pass caused a one-frame
+    // jump whenever the mouse entered or left a tab.  Render the themed tab
+    // into an off-screen bitmap, centre the captions there, and present the
+    // finished frame in one BitBlt.  WM_ERASEBKGND is suppressed because the
+    // back buffer below is always fully initialised.
+    if (msg == WM_ERASEBKGND) return 1;
+    if (msg != WM_PAINT) return DefSubclassProc(hwnd, msg, wParam, lParam);
+    {
+        PAINTSTRUCT ps{};
+        HDC target = BeginPaint(hwnd, &ps);
+        if (!target) return 0;
+        RECT client{};
+        if (!GetClientRect(hwnd, &client) ||
+            client.right <= client.left || client.bottom <= client.top) {
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        const int width = client.right - client.left;
+        const int height = client.bottom - client.top;
+        HDC dc = CreateCompatibleDC(target);
+        HBITMAP bitmap = dc ? CreateCompatibleBitmap(target, width, height) : nullptr;
+        if (!dc || !bitmap) {
+            if (bitmap) DeleteObject(bitmap);
+            if (dc) DeleteDC(dc);
+            EndPaint(hwnd, &ps);
+            return 0;
+        }
+        HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+        // Start from the white pane surface.  WM_PRINTCLIENT then draws the
+        // stock control (themed tab faces, hot/selected states, pane frame)
+        // into this bitmap without touching the window DC.
+        FillRect(dc, &client, GetSysColorBrush(COLOR_WINDOW));
+        DefSubclassProc(hwnd, WM_PRINTCLIENT, reinterpret_cast<WPARAM>(dc),
+                        PRF_CLIENT | PRF_ERASEBKGND);
         const int count = TabCtrl_GetItemCount(hwnd);
         RECT last{};
-        RECT client{};
         if (count > 0 && TabCtrl_GetItemRect(hwnd, count - 1, &last) &&
-            GetClientRect(hwnd, &client) && last.right > 0) {
-            HDC dc = GetDC(hwnd);
-            if (dc) {
+            last.right > 0) {
+            {
                 HBRUSH surface = GetSysColorBrush(COLOR_WINDOW);
                 // Unused part of the header, inside the two-pixel top rule
                 // and above the horizontal pane rule.
@@ -239,11 +270,17 @@ LRESULT CALLBACK TopTabBackdropProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
                 SetTextColor(dc, oldTextColor);
                 SetBkMode(dc, savedBkMode);
                 if (oldFont) SelectObject(dc, oldFont);
-                ReleaseDC(hwnd, dc);
             }
         }
+        BitBlt(target, ps.rcPaint.left, ps.rcPaint.top,
+               ps.rcPaint.right - ps.rcPaint.left, ps.rcPaint.bottom - ps.rcPaint.top,
+               dc, ps.rcPaint.left, ps.rcPaint.top, SRCCOPY);
+        SelectObject(dc, oldBitmap);
+        DeleteObject(bitmap);
+        DeleteDC(dc);
+        EndPaint(hwnd, &ps);
+        return 0;
     }
-    return result;
 }
 
 HWND BuilderApp::AddTab(int id, int x, int y, int w, int h, const std::vector<std::wstring>& labels, int selected) {
