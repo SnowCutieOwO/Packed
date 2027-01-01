@@ -13,7 +13,8 @@ jobs:
   windows-x64:
     runs-on: windows-latest
     defaults:
-      shell: pwsh
+      run:
+        shell: pwsh
     steps:
       - name: Check out source
         uses: actions/checkout@v4
