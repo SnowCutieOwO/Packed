@@ -319,36 +319,118 @@ bool BuilderApp::SaveState() {
     return true;
 }
 
+bool BuilderApp::IsLibraryPresetPath(const std::wstring& path) const {
+    const std::wstring normalized = util::NormalizePath(path);
+    const size_t slash = normalized.find_last_of(L"\\/");
+    if (slash == std::wstring::npos) return false;
+    std::wstring dir = normalized.substr(0, slash);
+    std::wstring library = util::NormalizePath(presetsDir_);
+    while (dir.size() > 3 && (dir.back() == L'\\' || dir.back() == L'/')) dir.pop_back();
+    while (library.size() > 3 && (library.back() == L'\\' || library.back() == L'/')) library.pop_back();
+    if (_wcsicmp(dir.c_str(), library.c_str()) != 0) return false;
+    const std::wstring file = normalized.substr(slash + 1);
+    const std::wstring suffix = L".packed.json";
+    return file.size() > suffix.size() &&
+           _wcsicmp(file.c_str() + file.size() - suffix.size(), suffix.c_str()) == 0;
+}
+
+void BuilderApp::SavePresetIndex() {
+    std::string text;
+    for (const auto& path : externalPresetPaths_) {
+        text += util::WideToUtf8(util::NormalizePath(path));
+        text += "\r\n";
+    }
+    util::WriteTextFile(util::PathJoin(dataDir_, L"preset_paths.txt"), text);
+}
+
+void BuilderApp::RememberExternalPreset(const std::wstring& path) {
+    const std::wstring normalized = util::NormalizePath(path);
+    if (IsLibraryPresetPath(normalized)) return;
+    for (const auto& existing : externalPresetPaths_) {
+        if (_wcsicmp(util::NormalizePath(existing).c_str(), normalized.c_str()) == 0) return;
+    }
+    externalPresetPaths_.push_back(normalized);
+    SavePresetIndex();
+}
+
 void BuilderApp::LoadPresets() {
     presets_.clear();
+    externalPresetPaths_.clear();
+
+    auto fallbackName = [](const std::wstring& path) {
+        std::wstring name = util::FileName(path);
+        const std::wstring packed = L".packed.json";
+        if (name.size() > packed.size() &&
+            _wcsicmp(name.c_str() + name.size() - packed.size(), packed.c_str()) == 0) {
+            name.resize(name.size() - packed.size());
+        } else {
+            const size_t dot = name.find_last_of(L'.');
+            if (dot != std::wstring::npos && dot > 0) name.resize(dot);
+        }
+        return name.empty() ? std::wstring(L"我的配置") : name;
+    };
+
+    auto addEntry = [&](const std::wstring& rawPath) -> bool {
+        const std::wstring path = util::NormalizePath(rawPath);
+        for (const auto& existing : presets_) {
+            if (_wcsicmp(util::NormalizePath(existing.path).c_str(), path.c_str()) == 0) return false;
+        }
+        std::string text;
+        json::Value root;
+        if (!util::ReadTextFile(path, text) || !json::Value::parse(text, root) || !root.isObject()) {
+            return false; // not a usable preset
+        }
+        PresetEntry entry;
+        entry.path = path;
+        entry.name = fallbackName(path);
+        WIN32_FIND_DATAW data{};
+        HANDLE find = FindFirstFileW(path.c_str(), &data);
+        if (find != INVALID_HANDLE_VALUE) {
+            entry.time = util::FileTimeString(data.ftLastWriteTime);
+            FindClose(find);
+        }
+        const std::string n = root.getString("name");
+        if (!n.empty()) entry.name = util::Utf8ToWide(n);
+        const std::string t = root.getString("savedAt");
+        if (!t.empty()) entry.time = util::Utf8ToWide(t);
+        presets_.push_back(std::move(entry));
+        return true;
+    };
+
+    // Built-in library: all *.packed.json files beside the application's data.
     const std::wstring pattern = util::PathJoin(presetsDir_, L"*.packed.json");
     WIN32_FIND_DATAW fd{};
     HANDLE find = FindFirstFileW(pattern.c_str(), &fd);
     if (find != INVALID_HANDLE_VALUE) {
         do {
             if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            PresetEntry entry;
-            entry.path = util::PathJoin(presetsDir_, fd.cFileName);
-            entry.name = fd.cFileName;
-            const std::wstring suffix = L".packed.json";
-            if (entry.name.size() > suffix.size()) entry.name.resize(entry.name.size() - suffix.size());
-            entry.time = util::FileTimeString(fd.ftLastWriteTime);
-            std::string text;
-            json::Value root;
-            if (util::ReadTextFile(entry.path, text) && json::Value::parse(text, root) && root.isObject()) {
-                const std::string n = root.getString("name");
-                if (!n.empty()) entry.name = util::Utf8ToWide(n);
-                const std::string t = root.getString("savedAt");
-                if (!t.empty()) entry.time = util::Utf8ToWide(t);
-            } else {
-                continue; // not a usable preset
-            }
-            presets_.push_back(std::move(entry));
+            addEntry(util::PathJoin(presetsDir_, fd.cFileName));
         } while (FindNextFileW(find, &fd));
         FindClose(find);
     }
+
+    // Presets explicitly saved to another folder through the standard Save
+    // dialog stay in the list after restart; missing/invalid entries are pruned.
+    std::string indexText;
+    if (util::ReadTextFile(util::PathJoin(dataDir_, L"preset_paths.txt"), indexText)) {
+        size_t pos = 0;
+        while (pos < indexText.size()) {
+            size_t end = indexText.find('\n', pos);
+            if (end == std::string::npos) end = indexText.size();
+            std::string line = indexText.substr(pos, end - pos);
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const std::wstring path = util::Trim(util::Utf8ToWide(line));
+            if (!path.empty() && !IsLibraryPresetPath(path) && addEntry(path)) {
+                externalPresetPaths_.push_back(util::NormalizePath(path));
+            }
+            pos = end + 1;
+        }
+    }
+    SavePresetIndex();
+
     std::sort(presets_.begin(), presets_.end(), [](const PresetEntry& a, const PresetEntry& b) {
-        return _wcsicmp(a.name.c_str(), b.name.c_str()) < 0;
+        const int byName = _wcsicmp(a.name.c_str(), b.name.c_str());
+        return byName != 0 ? byName < 0 : _wcsicmp(a.path.c_str(), b.path.c_str()) < 0;
     });
     selectedPreset_ = -1;
 }

@@ -320,7 +320,8 @@ bool BuilderApp::PickOpenFiles(HWND owner, const std::vector<std::pair<std::wstr
 }
 
 bool BuilderApp::PickSaveFile(HWND owner, const std::vector<std::pair<std::wstring, std::wstring>>& filters,
-                              const std::wstring& defaultName, const std::wstring& defaultExt, std::wstring& path) {
+                              const std::wstring& defaultName, const std::wstring& defaultExt, std::wstring& path,
+                              const std::wstring& initialDir) {
     path.clear();
     ComHolder holder;
     HRESULT hr = CoCreateInstance(CLSID_FileSaveDialog, nullptr, CLSCTX_INPROC_SERVER, IID_IFileSaveDialog,
@@ -342,6 +343,13 @@ bool BuilderApp::PickSaveFile(HWND owner, const std::vector<std::pair<std::wstri
     }
     if (!defaultName.empty()) dialog->SetFileName(defaultName.c_str());
     if (!defaultExt.empty()) dialog->SetDefaultExtension(defaultExt.c_str());
+    if (!initialDir.empty() && util::IsDirectory(initialDir)) {
+        IShellItem* folder = nullptr;
+        if (SUCCEEDED(SHCreateItemFromParsingName(initialDir.c_str(), nullptr, IID_PPV_ARGS(&folder))) && folder) {
+            dialog->SetFolder(folder);
+            folder->Release();
+        }
+    }
     hr = dialog->Show(owner);
     if (FAILED(hr)) {
         if (hr != HRESULT_FROM_WIN32(ERROR_CANCELLED)) ShowMessage(L"文件保存对话框返回了错误。", L"Packed", MB_ICONERROR | MB_OK);

@@ -44,10 +44,10 @@ python tests\smoke_test.py
 ## 发布打包
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\package-release.ps1 -Version 1.0.1
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\package-release.ps1 -Version 1.0.2
 ```
 
-输出位于 `release/Packed-v1.0.1-win64.zip` 与同名 `.sha256`。压缩包只包含可执行文件、许可证、第三方声明与使用说明，不包含本机 `PackedData` 状态或构建中间文件。发布新版本时可把 zip 上传到 GitHub Releases。
+输出位于 `release/Packed-v1.0.2-win64.zip` 与同名 `.sha256`。压缩包只包含可执行文件、许可证、第三方声明与使用说明，不包含本机 `PackedData` 状态或构建中间文件。发布新版本时可把 zip 上传到 GitHub Releases。
 
 ## 持续集成
 

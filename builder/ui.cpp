@@ -1210,8 +1210,9 @@ void BuilderApp::BuildPage3() {
     buildGroup_ = 11;
     AddGroup(0, L"压缩配置", 39, 8, 321, 157);
     HWND list = AddListView(IDC_PRESET_LIST, 46, 32, 307, 104);
-    ListViewAddColumn(list, 0, L"", 22);
-    ListViewAddColumn(list, 1, L"配置名", 52);
+    ListView_SetExtendedListViewStyle(list, LVS_EX_FULLROWSELECT | LVS_EX_INFOTIP | LVS_EX_LABELTIP);
+    ListViewAddColumn(list, 0, L"", 0);
+    ListViewAddColumn(list, 1, L"配置名", 76);
     ListViewAddColumn(list, 2, L"路径", 176);
     ListViewAddColumn(list, 3, L"时间", 55);
     RefreshPresetList();

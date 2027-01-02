@@ -605,33 +605,40 @@ void BuilderApp::ResetAll() {
 }
 
 void BuilderApp::SavePreset() {
-    std::wstring name = state_.baseName.empty() ? L"我的配置" : state_.baseName;
-    for (;;) {
-        if (!PromptText(L"保存预设", L"配置名称（保存界面、压缩参数和解压设置；不保存密码与源文件列表）", name)) return;
-        if (!BadPresetName(name)) break;
-        ShowMessage(L"配置名称不能为空，不能以点或空格结尾，也不能包含 \\ / : * ? \" < > |。", L"保存预设",
-                    MB_ICONWARNING | MB_OK);
+    std::wstring suggested = util::Trim(state_.baseName);
+    for (wchar_t& ch : suggested) {
+        if (ch < 32 || wcschr(L"<>:\"/\\|?*", ch)) ch = L'_';
     }
-    const std::wstring path = util::PathJoin(presetsDir_, name + kH7);
-    if (util::PathExists(path) && !Confirm(L"已存在同名预设，是否覆盖？", L"保存预设")) return;
-    util::EnsureDirectory(presetsDir_);
+    while (!suggested.empty() && (suggested.back() == L'.' || suggested.back() == L' ')) suggested.pop_back();
+    if (suggested.empty()) suggested = L"我的配置";
+
+    std::wstring path;
+    if (!PickSaveFile(hwnd_, {{L"Packed 预设 (*.packed.json)", L"*.packed.json"}, {L"JSON 文件 (*.json)", L"*.json"}},
+                      suggested + kH7, L"json", path, presetsDir_)) {
+        return;
+    }
+    path = util::NormalizePath(path);
+    std::wstring name = util::Trim(PresetStem(util::FileName(path)));
+    if (name.empty()) name = suggested;
     const std::string text = BuildPresetText(state_, name, util::NowStamp());
     if (!util::WriteTextFile(path, text)) {
         ShowMessage(L"无法保存预设文件。\n\n" + path + L"\n\n" + util::LastErrorText(), L"保存预设",
                     MB_ICONERROR | MB_OK);
         return;
     }
+    RememberExternalPreset(path);
     LoadPresets();
     selectedPreset_ = -1;
     for (int i = 0; i < static_cast<int>(presets_.size()); ++i) {
-        if (_wcsicmp(presets_[static_cast<size_t>(i)].path.c_str(), path.c_str()) == 0) {
+        if (_wcsicmp(util::NormalizePath(presets_[static_cast<size_t>(i)].path).c_str(), path.c_str()) == 0) {
             selectedPreset_ = i;
             break;
         }
     }
     RebuildUi();
     SaveState();
-    SetFooterStatus(L"预设已保存：" + name);
+    SetFooterStatus(L"预设已保存：" + name + L" · " + path);
+    ShowMessage(L"配置已保存。\n\n名称：" + name + L"\n路径：" + path, L"保存预设", MB_OK | MB_ICONINFORMATION);
 }
 
 void BuilderApp::ApplyPresetSettings(const BuilderState& source, bool fromFile) {

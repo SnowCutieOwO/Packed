@@ -71,6 +71,9 @@ private:
     std::wstring statePath_;
     std::wstring toolsDir_;
     std::vector<PresetEntry> presets_;
+    // Presets saved outside the private library directory are remembered here
+    // (persisted as a small line index beside state.json).
+    std::vector<std::wstring> externalPresetPaths_;
 
     HFONT font_ = nullptr;
     HFONT smallFont_ = nullptr;
@@ -136,6 +139,9 @@ private:
     void LoadState();
     bool SaveState();
     void LoadPresets();
+    void SavePresetIndex();
+    bool IsLibraryPresetPath(const std::wstring& path) const;
+    void RememberExternalPreset(const std::wstring& path);
     void RefreshPresetList();
     void SetFooterStatus(const std::wstring& text);
     void ShowMessage(const std::wstring& text, const std::wstring& title = L"Packed",
@@ -235,7 +241,8 @@ private:
     bool PickOpenFiles(HWND owner, const std::vector<std::pair<std::wstring, std::wstring>>& filters,
                        bool multi, std::vector<std::wstring>& paths);
     bool PickSaveFile(HWND owner, const std::vector<std::pair<std::wstring, std::wstring>>& filters,
-                      const std::wstring& defaultName, const std::wstring& defaultExt, std::wstring& path);
+                      const std::wstring& defaultName, const std::wstring& defaultExt, std::wstring& path,
+                      const std::wstring& initialDir = L"");
     bool PickFolder(HWND owner, const std::wstring& initial, std::wstring& path);
 
     friend struct BuilderDialogAccess;
