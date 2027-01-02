@@ -4,6 +4,7 @@
 
 #include "../common/packer.h"
 #include "../common/util.h"
+#include "../common/image.h"
 
 #include <shellapi.h>
 #include <gdiplus.h>
@@ -550,41 +551,95 @@ void BuilderApp::DeleteShortcut() {
     SaveState();
 }
 
+void BuilderApp::ImportImageFile(const std::wstring& path) {
+    const int direction = std::max(0, std::min(3, imageTab_));
+    if (!state_.sfx.images[static_cast<size_t>(direction)].enabled) {
+        ShowMessage(L"请先勾选“启用该方向图片”，再选择图片。", L"选择图片", MB_ICONINFORMATION | MB_OK);
+        RefreshAllUi();
+        return;
+    }
+    if (path.empty()) {
+        RefreshAllUi();
+        return;
+    }
+    std::vector<uint8_t> bytes;
+    if (!util::ReadFileBytes(path, bytes, 20u * 1024u * 1024u)) {
+        ShowMessage(L"无法读取图片文件，或文件超过 20 MB。\n\n" + path, L"导入图片", MB_ICONERROR | MB_OK);
+        RefreshAllUi();
+        return;
+    }
+    if (!packed::ValidateImageBytes(bytes)) {
+        ShowMessage(L"无法识别该图片。请选择 PNG、JPG、BMP 或 GIF 格式的图片。", L"导入图片",
+                    MB_ICONERROR | MB_OK);
+        RefreshAllUi();
+        return;
+    }
+    auto& slot = state_.sfx.images[static_cast<size_t>(direction)];
+    slot.enabled = true;
+    slot.fileName = util::FileName(path);
+    slot.sourcePath = path;
+    slot.originalBytes = bytes;
+    slot.imageBytes = std::move(bytes);
+    if (slot.imageBytes.size() > 2u * 1024u * 1024u && !state_.sfx.optimizeImages) {
+        if (Confirm(L"图片过大，是否开启优化选项？", L"图片优化")) {
+            state_.sfx.optimizeImages = true;
+        }
+    }
+    ReprocessImages();
+    SaveState();
+    RefreshAllUi();
+    SetFooterStatus(L"已选择解压界面图片。");
+}
+
 void BuilderApp::ImportImage() {
+    const int direction = std::max(0, std::min(3, imageTab_));
+    if (!state_.sfx.images[static_cast<size_t>(direction)].enabled) {
+        ShowMessage(L"请先勾选“启用该方向图片”，再选择图片。", L"选择图片", MB_ICONINFORMATION | MB_OK);
+        return;
+    }
     std::vector<std::wstring> paths;
     if (!PickOpenFiles(hwnd_,
-                       {{L"界面图片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif)", L"*.png;*.jpg;*.jpeg;*.bmp;*.gif"},
+                       {{L"界面图片 (*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff)", L"*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff"},
                         {L"所有文件 (*.*)", L"*.*"}},
                        false, paths)) {
         return;
     }
-    const std::wstring path = paths[0];
-    std::vector<uint8_t> bytes;
-    if (!util::ReadFileBytes(path, bytes, 20u * 1024u * 1024u)) {
-        ShowMessage(L"无法读取图片文件（最大支持 20 MB）。\n\n" + path, L"导入图片", MB_ICONERROR | MB_OK);
-        return;
-    }
-    {
-        Gdiplus::Bitmap bitmap(path.c_str(), FALSE);
-        if (bitmap.GetLastStatus() != Gdiplus::Ok || bitmap.GetWidth() == 0 || bitmap.GetHeight() == 0) {
-            ShowMessage(L"无法识别该图片。请选择 PNG、JPG、BMP 或 GIF 格式的图片。", L"导入图片",
-                        MB_ICONERROR | MB_OK);
-            return;
-        }
-    }
-    state_.sfx.imageBytes = std::move(bytes);
-    state_.sfx.imageFileName = util::FileName(path);
-    RebuildUi();
-    SaveState();
-    SetFooterStatus(L"已选择解压界面图片，并内嵌到自解压程序。");
+    ImportImageFile(paths[0]);
 }
 
 void BuilderApp::ClearImage() {
+    const int direction = std::max(0, std::min(3, imageTab_));
+    state_.sfx.images[static_cast<size_t>(direction)] = packed::SfxImageSlot{};
+    SaveState();
+    RefreshAllUi();
+    SetFooterStatus(L"已清除该方向的图片。");
+}
+
+void BuilderApp::ReprocessImages() {
+    const int level = std::max(0, std::min(2, state_.sfx.imageCompressLevel));
+    for (int direction = 0; direction < 4; ++direction) {
+        auto& slot = state_.sfx.images[static_cast<size_t>(direction)];
+        if (slot.originalBytes.empty()) {
+            slot.imageBytes.clear();
+            continue;
+        }
+        if (!state_.sfx.optimizeImages) {
+            slot.imageBytes = slot.originalBytes;
+            continue;
+        }
+        std::vector<uint8_t> optimized;
+        int width = 0, height = 0;
+        std::wstring error;
+        if (packed::OptimizeImageBytes(slot.originalBytes, slot.fileName, level,
+                                       optimized, width, height, error)) {
+            slot.imageBytes = std::move(optimized);
+        } else {
+            ShowMessage(L"图片优化失败：" + slot.fileName + L"\n" + error, L"图片优化",
+                        MB_ICONWARNING | MB_OK);
+        }
+    }
     state_.sfx.imageBytes.clear();
     state_.sfx.imageFileName.clear();
-    RebuildUi();
-    SaveState();
-    SetFooterStatus(L"已清除解压界面图片。");
 }
 
 void BuilderApp::ResetAll() {

@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cwctype>
+#include <memory>
 
 namespace builder {
 
@@ -573,7 +574,134 @@ LRESULT CALLBACK BuilderApp::ListSubclassProc(HWND hwnd, UINT msg, WPARAM wParam
 }
 
 void BuilderApp::OnDrawItem(const DRAWITEMSTRUCT* item) {
-    if (!item || item->CtlType != ODT_LISTBOX) return;
+    if (!item) return;
+    if (item->CtlType == ODT_STATIC &&
+        (item->CtlID == IDC_IMG_PATH || item->CtlID == IDC_IMG_PREVIEW)) {
+        HDC dc = item->hDC;
+        RECT rc = item->rcItem;
+        FillRect(dc, &rc, GetSysColorBrush(COLOR_WINDOW));
+        const int direction = std::max(0, std::min(3, imageTab_));
+        const auto& slot = state_.sfx.images[static_cast<size_t>(direction)];
+        if (item->CtlID == IDC_IMG_PATH) {
+            wchar_t text[1024]{};
+            GetWindowTextW(item->hwndItem, text, static_cast<int>(std::size(text)));
+            const bool linked = !slot.sourcePath.empty();
+            const int savedMode = SetBkMode(dc, TRANSPARENT);
+            const COLORREF oldColor = SetTextColor(dc, linked ? RGB(0, 102, 204) : RGB(110, 110, 110));
+            HGDIOBJ oldFont = font_ ? SelectObject(dc, font_) : nullptr;
+            RECT textRc = rc;
+            DrawTextW(dc, text, -1, &textRc,
+                      DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            if (linked) {
+                SIZE extent{};
+                GetTextExtentPoint32W(dc, text, static_cast<int>(wcslen(text)), &extent);
+                const int width = std::min<int>(extent.cx, rc.right - rc.left);
+                const int y = (rc.top + rc.bottom) / 2 + extent.cy / 2;
+                HPEN pen = CreatePen(PS_SOLID, 1, RGB(0, 102, 204));
+                HGDIOBJ oldPen = SelectObject(dc, pen);
+                MoveToEx(dc, rc.left, y, nullptr);
+                LineTo(dc, rc.left + width, y);
+                SelectObject(dc, oldPen);
+                DeleteObject(pen);
+            }
+            if (oldFont) SelectObject(dc, oldFont);
+            SetTextColor(dc, oldColor);
+            SetBkMode(dc, savedMode);
+            return;
+        }
+        RECT inner{rc.left + 1, rc.top + 1, rc.right - 1, rc.bottom - 1};
+        FillRect(dc, &inner, GetSysColorBrush(COLOR_WINDOW));
+        HRGN clip = CreateRectRgn(inner.left, inner.top, inner.right, inner.bottom);
+        SelectClipRgn(dc, clip);
+        const bool showImage = slot.enabled && !slot.imageBytes.empty();
+        if (showImage) {
+            if (IStream* stream = SHCreateMemStream(slot.imageBytes.data(),
+                                                    static_cast<UINT>(slot.imageBytes.size()))) {
+                std::unique_ptr<Gdiplus::Bitmap> bitmap(Gdiplus::Bitmap::FromStream(stream, FALSE));
+                stream->Release();
+                if (bitmap && bitmap->GetLastStatus() == Gdiplus::Ok) {
+                    const int iw = static_cast<int>(bitmap->GetWidth());
+                    const int ih = static_cast<int>(bitmap->GetHeight());
+                    if (iw > 0 && ih > 0) {
+                        const int boxW = inner.right - inner.left - S(6);
+                        const int boxH = inner.bottom - inner.top - S(6);
+                        const double fit = std::min(static_cast<double>(boxW) / iw,
+                                                    static_cast<double>(boxH) / ih);
+                        const int dw = std::max(1, static_cast<int>(iw * fit));
+                        const int dh = std::max(1, static_cast<int>(ih * fit));
+                        const int dx = inner.left + (inner.right - inner.left - dw) / 2;
+                        const int dy = inner.top + (inner.bottom - inner.top - dh) / 2;
+                        Gdiplus::Graphics graphics(dc);
+                        graphics.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
+                        graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHighQuality);
+                        graphics.DrawImage(bitmap.get(), dx, dy, dw, dh);
+                    }
+                }
+            }
+        } else {
+            const COLORREF pale = RGB(247, 247, 249);
+            HBRUSH base = CreateSolidBrush(pale);
+            FillRect(dc, &inner, base);
+            DeleteObject(base);
+            HBRUSH hatch = CreateHatchBrush(HS_BDIAGONAL, RGB(222, 224, 230));
+            HGDIOBJ oldBrush = SelectObject(dc, hatch);
+            SetBkColor(dc, pale);
+            PatBlt(dc, inner.left, inner.top, inner.right - inner.left, inner.bottom - inner.top, PATCOPY);
+            SelectObject(dc, oldBrush);
+            DeleteObject(hatch);
+            const int cx = (inner.left + inner.right) / 2;
+            const int top = inner.top + S(18);
+            const int fw = S(38), fh = S(28);
+            RECT frame{cx - fw / 2, top, cx + fw / 2, top + fh};
+            HPEN framePen = CreatePen(PS_SOLID, std::max(1, S(1)), RGB(116, 132, 150));
+            HGDIOBJ oldPen = SelectObject(dc, framePen);
+            HGDIOBJ oldBrush2 = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            Rectangle(dc, frame.left, frame.top, frame.right, frame.bottom);
+            Ellipse(dc, frame.left + S(7), frame.top + S(5),
+                    frame.left + S(14), frame.top + S(12));
+            POINT mountains[5] = {
+                {frame.left + S(3), frame.bottom - S(4)},
+                {frame.left + S(14), frame.top + S(12)},
+                {frame.left + S(21), frame.bottom - S(10)},
+                {frame.left + S(27), frame.top + S(15)},
+                {frame.right - S(3), frame.bottom - S(4)}
+            };
+            Polyline(dc, mountains, 5);
+            SelectObject(dc, oldBrush2);
+            SelectObject(dc, oldPen);
+            DeleteObject(framePen);
+            const wchar_t* caption = L"";
+            if (!showImage) {
+                if (slot.enabled) caption = L"请添加图片";
+                else if (!slot.imageBytes.empty()) caption = L"未启用该方向";
+                else caption = L"未选择图片";
+            }
+            RECT labelRc{inner.left + 2, top + fh + S(8), inner.right - 2, inner.bottom - 4};
+            if (slot.enabled && slot.imageBytes.empty()) {
+                // The editor tile mirrors the runtime's enabled-but-empty
+                // placeholder: caption sits on a light label-coloured strip.
+                RECT strip = labelRc;
+                strip.left += S(4);
+                strip.right -= S(4);
+                HBRUSH stripBrush = CreateSolidBrush(RGB(231, 236, 244));
+                FillRect(dc, &strip, stripBrush);
+                DeleteObject(stripBrush);
+            }
+            SetBkMode(dc, TRANSPARENT);
+            SetTextColor(dc, RGB(112, 120, 132));
+            HGDIOBJ oldFont = smallFont_ ? SelectObject(dc, smallFont_) : nullptr;
+            DrawTextW(dc, caption, -1, &labelRc,
+                      DT_CENTER | DT_TOP | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
+            if (oldFont) SelectObject(dc, oldFont);
+        }
+        SelectClipRgn(dc, nullptr);
+        DeleteObject(clip);
+        HBRUSH border = CreateSolidBrush(RGB(132, 140, 150));
+        FrameRect(dc, &rc, border);
+        DeleteObject(border);
+        return;
+    }
+    if (item->CtlType != ODT_LISTBOX) return;
     if (item->CtlID == IDC_ICON_TEXT) {
         if (item->itemID == static_cast<UINT>(-1)) return;
         HDC dc = item->hDC;
@@ -835,12 +963,15 @@ LRESULT BuilderApp::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
     case WM_GETMINMAXINFO: {
         auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
-        RECT wr{0, 0, S(kLogicalWidth), S(kLogicalHeight)};
+        RECT frame{0, 0, S(kLogicalWidth), S(kShortLogicalHeight)};
         const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-        AdjustWindowRectEx(&wr, style, FALSE, 0);
-        info->ptMinTrackSize.x = wr.right - wr.left;
-        info->ptMinTrackSize.y = wr.bottom - wr.top;
-        info->ptMaxTrackSize = info->ptMinTrackSize;
+        AdjustWindowRectEx(&frame, style, FALSE, 0);
+        info->ptMinTrackSize.x = frame.right - frame.left;
+        info->ptMinTrackSize.y = frame.bottom - frame.top;
+        // Keep every page at one compact, fixed frame height.  Page content
+        // that does not fit is reached through the << / >> sub-page buttons.
+        info->ptMaxTrackSize.x = frame.right - frame.left;
+        info->ptMaxTrackSize.y = frame.bottom - frame.top;
         return 0;
     }
     case WM_CLOSE:
@@ -886,6 +1017,13 @@ void BuilderApp::OnNotify(NMHDR* hdr) {
         RebuildUi();
         return;
     }
+    if (hdr->idFrom == IDC_IMG_TAB && hdr->code == TCN_SELCHANGE) {
+        SyncFromUi();
+        const int selected = TabCtrl_GetCurSel(Get(IDC_IMG_TAB));
+        if (selected >= 0 && selected < 4) imageTab_ = selected;
+        RefreshAllUi();
+        return;
+    }
     if (hdr->idFrom == IDC_PRESET_LIST && hdr->code == NM_DBLCLK) {
         HWND list = Get(IDC_PRESET_LIST);
         int sel = list ? ListView_GetNextItem(list, -1, LVNI_SELECTED) : -1;
@@ -925,6 +1063,14 @@ void BuilderApp::OnNotify(NMHDR* hdr) {
 
 void BuilderApp::OnCommand(int id, int code, HWND control) {
     (void)control;
+    if (code == EN_KILLFOCUS && id == IDC_IMG_PATH) {
+        if (syncing_) return;
+        const std::wstring typed = util::Trim(EditText(IDC_IMG_PATH));
+        const auto& slot = state_.sfx.images[static_cast<size_t>(std::max(0, std::min(3, imageTab_)))];
+        if (typed == slot.sourcePath || (!slot.fileName.empty() && typed == slot.fileName)) return;
+        ImportImageFile(typed);
+        return;
+    }
     if (code == BN_CLICKED) {
         if (id == IDC_PREV) {
             SyncFromUi();
@@ -945,6 +1091,12 @@ void BuilderApp::OnCommand(int id, int code, HWND control) {
             SyncFromUi();
             sfxSubTab_ = (id == IDC_SFX_SUB_NEXT) ? 1 : 0;
             RebuildUi();
+            return;
+        }
+        if (id == IDC_THEME_SUB_PREV || id == IDC_THEME_SUB_NEXT) {
+            SyncFromUi();
+            themeSubTab_ = (id == IDC_THEME_SUB_NEXT) ? 1 : 0;
+            RefreshAllUi();
             return;
         }
         if (id == IDC_UI_THREE || id == IDC_UI_ONE) {
@@ -979,6 +1131,29 @@ void BuilderApp::OnCommand(int id, int code, HWND control) {
             SyncFromUi();
             SaveState();
             UpdatePreview();
+            return;
+        }
+        if (id == IDC_IMG_ENABLED) {
+            SyncFromUi();
+            SaveState();
+            RefreshAllUi();
+            return;
+        }
+        if (id == IDC_IMG_CHOOSE) { SyncFromUi(); ImportImage(); return; }
+        if (id == IDC_IMG_OPTIMIZE || id == IDC_IMG_COMPRESS_OFF ||
+            id == IDC_IMG_LEVEL_SMALL ||
+            id == IDC_IMG_LEVEL_MEDIUM || id == IDC_IMG_LEVEL_LARGE) {
+            SyncFromUi();
+            // Radio state is authoritative after a themed click.  The pair
+            // stays usable after the in-place preview refresh too.
+            if (id == IDC_IMG_OPTIMIZE) state_.sfx.optimizeImages = true;
+            else if (id == IDC_IMG_COMPRESS_OFF) state_.sfx.optimizeImages = false;
+            if (id == IDC_IMG_LEVEL_SMALL) state_.sfx.imageCompressLevel = 0;
+            else if (id == IDC_IMG_LEVEL_MEDIUM) state_.sfx.imageCompressLevel = 1;
+            else if (id == IDC_IMG_LEVEL_LARGE) state_.sfx.imageCompressLevel = 2;
+            ReprocessImages();
+            SaveState();
+            RefreshAllUi();
             return;
         }
         if (id == IDC_ADD_FILES) { SyncFromUi(); AddFiles(); return; }

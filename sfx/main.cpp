@@ -15,6 +15,7 @@
 #include <mmsystem.h>
 
 #include "../common/config.h"
+#include "../common/image.h"
 #include "../common/process.h"
 #include "../common/resource_ids.h"
 #include "../common/util.h"
@@ -58,6 +59,7 @@ constexpr int IDC_PROGRESS = 2009;
 constexpr int IDC_LOG = 2010;
 constexpr int IDC_BODY = 2011;
 constexpr int IDC_IMAGE = 2012;
+constexpr int IDC_IMAGE_PANEL = 2020; // + direction 0..3
 constexpr int IDC_PWD = 3001;
 
 HINSTANCE g_instance = nullptr;
@@ -561,9 +563,11 @@ public:
             loadError = L"压缩数据长度无效";
             return false;
         }
-        // Decode the embedded splash image (if any) into a display bitmap.
-        int maxW = S(380), maxH = S(150);
-        screenshot = LoadThumbnail(cfg.imageBytes, maxW, maxH, imageWidth, imageHeight);
+        // Directional pictures are painted directly from cfg.images at their
+        // natural size by BuildUi/WM_DRAWITEM.  The old single-image cache is
+        // intentionally unused (legacy configs are migrated to images[0]).
+        screenshot = nullptr;
+        imageWidth = imageHeight = 0;
         // Extract the private 7-Zip console host and its DLL to a unique temp folder.
         if (!util::CreateUniqueTempDir(L"sfx", tempDir)) {
             loadError = L"无法创建临时工作目录：" + util::LastErrorText();
@@ -798,8 +802,61 @@ public:
             hDone = MakeControl(L"BUTTON", L"完成", WS_TABSTOP | BS_DEFPUSHBUTTON, 0, W - left - buttonW, buttonY,
                                 buttonW, buttonH, IDC_DONE);
         }
-        int height = S(buttonY + buttonH + 12);
-        SetClientSize(S(W), height);
+        // Direction pictures use their natural pixel dimensions.  The same
+        // sizing model as builder/preview.cpp:
+        //   top/bottom add height; left/right add width;
+        //   the other axis grows to the largest picture (or stays at the UI's
+        //   default size if it is already larger).  The default UI remains
+        //   centred in the middle cell, and pictures are never stretched.
+        const int contentH = buttonY + buttonH + 12;
+        int pictureW[4] = {}, pictureH[4] = {};
+        for (size_t i = 0; i < cfg.images.size(); ++i) {
+            if (!cfg.images[i].enabled) continue;
+            int pixelsW = 0, pixelsH = 0;
+            if (!packed::ImageDimensions(cfg.images[i].imageBytes, pixelsW, pixelsH)) {
+                pixelsW = 120;
+                pixelsH = 84;
+            }
+            pictureW[i] = (pixelsW * 96 + g_dpi - 1) / g_dpi;
+            pictureH[i] = (pixelsH * 96 + g_dpi - 1) / g_dpi;
+        }
+        const int midW = std::max({W, pictureW[0], pictureW[1]});
+        const int leftW = pictureW[2];
+        const int rightW = pictureW[3];
+        const int topH = pictureH[0];
+        const int bottomH = pictureH[1];
+        const int midH = std::max({contentH, pictureH[2], pictureH[3]});
+        const int totalW = midW + leftW + rightW;
+        const int totalH = topH + midH + bottomH;
+        const int contentDX = leftW + (midW - W) / 2;
+        const int contentDY = topH + (midH - contentH) / 2;
+        if (contentDX != 0 || contentDY != 0) {
+            for (HWND control : controls) {
+                RECT cr{};
+                GetWindowRect(control, &cr);
+                MapWindowPoints(HWND_DESKTOP, hwnd, reinterpret_cast<POINT*>(&cr), 2);
+                int cw = cr.right - cr.left, ch = cr.bottom - cr.top;
+                SetWindowPos(control, nullptr, cr.left + S(contentDX), cr.top + S(contentDY), cw, ch,
+                             SWP_NOZORDER | SWP_NOACTIVATE);
+            }
+        }
+        struct PicturePanel { int dir, x, y, w, h; };
+        std::vector<PicturePanel> panels;
+        if (pictureW[0] > 0)
+            panels.push_back({0, (totalW - pictureW[0]) / 2, 0, pictureW[0], pictureH[0]});
+        if (pictureW[1] > 0)
+            panels.push_back({1, (totalW - pictureW[1]) / 2, topH + midH, pictureW[1], pictureH[1]});
+        if (pictureW[2] > 0)
+            panels.push_back({2, 0, topH + (midH - pictureH[2]) / 2, pictureW[2], pictureH[2]});
+        if (pictureW[3] > 0) {
+            const int x = midW + leftW;
+            panels.push_back({3, x, topH + (midH - pictureH[3]) / 2, pictureW[3], pictureH[3]});
+        }
+        for (const auto& panel : panels) {
+            MakeControl(L"STATIC", L"", SS_OWNERDRAW, 0, panel.x, panel.y, panel.w, panel.h,
+                        IDC_IMAGE_PANEL + panel.dir);
+        }
+        SetClientSize(S(totalW), S(totalH));
         SendMessageW(hwnd, WM_SETREDRAW, TRUE, 0);
         InvalidateRect(hwnd, nullptr, TRUE);
         if (stage == Stage::Start) {
@@ -1229,6 +1286,17 @@ public:
             PatBlt(dc, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, PATCOPY);
             SelectObject(dc, old);
             return 1;
+        }
+        case WM_DRAWITEM: {
+            auto* item = reinterpret_cast<DRAWITEMSTRUCT*>(lp);
+            if (item && item->CtlID >= IDC_IMAGE_PANEL && item->CtlID < IDC_IMAGE_PANEL + 4) {
+                const size_t dir = static_cast<size_t>(item->CtlID - IDC_IMAGE_PANEL);
+                const auto& slot = app->cfg.images[dir];
+                packed::DrawImagePanel(item->hDC, item->rcItem, slot.imageBytes,
+                                       slot.imageBytes.empty() ? L"请添加图片" : L"", app->uiFont);
+                return TRUE;
+            }
+            return FALSE;
         }
         case WM_CTLCOLORSTATIC:
         case WM_CTLCOLORBTN: {

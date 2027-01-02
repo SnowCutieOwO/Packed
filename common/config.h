@@ -45,6 +45,18 @@ struct SfxShortcut {
     std::wstring target;  // path relative to the extraction directory
 };
 
+// One picture for the extraction dialog.  Order used by the editor and the
+// runtime is 上, 下, 左, 右.  `originalBytes` and `sourcePath` are builder-only:
+// they let the editor re-optimise repeatedly and display clickable paths.  They
+// are stripped before the configuration is embedded in an exe.
+struct SfxImageSlot {
+    bool enabled = false;
+    std::wstring fileName;
+    std::wstring sourcePath;
+    std::vector<uint8_t> originalBytes;
+    std::vector<uint8_t> imageBytes;
+};
+
 struct SfxConfig {
     bool oneWindow = false;      // false: three-stage windows, true: single-window flow
     std::array<SfxStep, 3> steps; // start, middle, end
@@ -54,6 +66,9 @@ struct SfxConfig {
 
     std::wstring imageFileName;
     std::vector<uint8_t> imageBytes;
+    std::array<SfxImageSlot, 4> images; // 上、下、左、右
+    bool optimizeImages = false;
+    int imageCompressLevel = 1; // 0 小, 1 中, 2 大
     std::wstring soundFileName;
     std::vector<uint8_t> soundBytes;
 

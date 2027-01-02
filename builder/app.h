@@ -30,6 +30,9 @@ inline int S(int logical) {
 // at x=8..369, a -11 logical offset centres the body exactly inside the pane.
 constexpr int kContentOffsetX = -11;
 constexpr int kContentOffsetY = 30;
+// Every page keeps the same compact measured height.  Longer page content is
+// split into sub-pages (see the << / >> buttons on pages 1 and 2).
+constexpr int kShortLogicalHeight = 343 + kContentOffsetY;
 
 struct SourceRow {
     std::vector<size_t> path;
@@ -98,6 +101,8 @@ private:
     int compTab_ = 0;
     int sfxSubTab_ = 0;
     int stageTab_ = 0;
+    int themeSubTab_ = 0; // 0 解压步骤, 1 界面图片
+    int imageTab_ = 0; // 0 上, 1 下, 2 左, 3 右
     int selectedTrigger_ = -1;
     int selectedShortcut_ = -1;
     int selectedPreset_ = -1;
@@ -182,6 +187,7 @@ private:
     void RebuildUi();
     void RefreshAllUi();
     void RemoveCover();
+    void ResizeForCurrentPage();
     void BuildPage0();
     void BuildPage1();
     void BuildPage2();
@@ -221,7 +227,9 @@ private:
     void EditShortcutAt(int index);
     void DeleteShortcut();
     void ImportImage();
+    void ImportImageFile(const std::wstring& path);
     void ClearImage();
+    void ReprocessImages();
     void ResetAll();
     void SavePreset();
     void ApplyPreset(int index);

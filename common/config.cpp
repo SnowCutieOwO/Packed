@@ -22,6 +22,9 @@ void SfxConfig::SetDefaults() {
     showLog = false;
     imageFileName.clear();
     imageBytes.clear();
+    images = {};
+    optimizeImages = false;
+    imageCompressLevel = 1;
     soundFileName.clear();
     soundBytes.clear();
     openDirAfter = false;
@@ -62,6 +65,22 @@ std::string SerializeSfxConfig(const SfxConfig& config) {
     root.set("showProgress", config.showProgress);
     root.set("showLog", config.showLog);
     root.set("image", BytesValue(config.imageBytes, config.imageFileName));
+    root.set("optimizeImages", config.optimizeImages);
+    root.set("imageCompressLevel", config.imageCompressLevel);
+    Value images = Value::array();
+    for (const auto& slot : config.images) {
+        Value image = Value::object();
+        image.set("enabled", slot.enabled);
+        image.set("name", util::WideToUtf8(slot.fileName));
+        image.set("data", util::Base64Encode(slot.imageBytes));
+        if (!slot.originalBytes.empty() &&
+            (slot.originalBytes != slot.imageBytes || slot.originalBytes.size() != slot.imageBytes.size())) {
+            image.set("original", util::Base64Encode(slot.originalBytes));
+        }
+        if (!slot.sourcePath.empty()) image.set("source", util::WideToUtf8(slot.sourcePath));
+        images.push(std::move(image));
+    }
+    root.set("images", std::move(images));
     root.set("sound", BytesValue(config.soundBytes, config.soundFileName));
 
     Value completion = Value::object();
@@ -137,6 +156,34 @@ bool ParseSfxConfig(const std::string& text, SfxConfig& config, std::wstring* er
     out.showProgress = root.getBool("showProgress", out.showProgress);
     out.showLog = root.getBool("showLog", out.showLog);
     ReadBytesValue(root.find("image"), out.imageFileName, out.imageBytes);
+    if (!out.imageBytes.empty()) {
+        auto& top = out.images[0];
+        top.enabled = true;
+        top.fileName = out.imageFileName;
+        top.imageBytes = out.imageBytes;
+        top.originalBytes = out.imageBytes;
+        // One canonical in-memory representation: the directional list.  New
+        // packages do not emit the old single-image fields.
+        out.imageBytes.clear();
+        out.imageFileName.clear();
+    }
+    out.optimizeImages = root.getBool("optimizeImages", false);
+    out.imageCompressLevel = std::max(0, std::min(2, root.getInt("imageCompressLevel", 1)));
+    if (const Value* images = root.find("images"); images && images->isArray()) {
+        for (size_t i = 0; i < 4; ++i) out.images[i] = SfxImageSlot{};
+        const auto& items = images->items();
+        for (size_t i = 0; i < 4 && i < items.size(); ++i) {
+            const Value& image = items[i];
+            if (!image.isObject()) continue;
+            auto& slot = out.images[i];
+            slot.enabled = image.getBool("enabled", false);
+            slot.fileName = util::Utf8ToWide(image.getString("name"));
+            slot.sourcePath = util::Utf8ToWide(image.getString("source"));
+            slot.imageBytes = util::Base64Decode(image.getString("data"));
+            const std::string original = image.getString("original");
+            slot.originalBytes = original.empty() ? slot.imageBytes : util::Base64Decode(original);
+        }
+    }
     ReadBytesValue(root.find("sound"), out.soundFileName, out.soundBytes);
 
     if (const Value* completion = root.find("completion"); completion && completion->isObject()) {

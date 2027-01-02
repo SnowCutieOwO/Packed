@@ -192,6 +192,12 @@ void BuilderApp::OnBuild() {
 
     packed::BuildRequest request;
     request.sfx = state_.sfx;
+    for (auto& image : request.sfx.images) {
+        image.originalBytes.clear();
+        image.sourcePath.clear();
+    }
+    request.sfx.imageBytes.clear();
+    request.sfx.imageFileName.clear();
     request.compression = state_.compression;
     request.sources = specs;
     request.outputDir = state_.outputDir;

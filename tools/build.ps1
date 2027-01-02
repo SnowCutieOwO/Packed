@@ -50,7 +50,7 @@ if ($Target -in @('all', 'sfx')) {
     Add-Check
     Add-Line 'rc /nologo /fo build\obj\sfx.res sfx\sfx.rc'
     Add-Check
-    Add-Line "cl $flags /Fo:build\obj\ /Fe:build\bin\PackedSFX.exe sfx\main.cpp common\json.cpp common\util.cpp common\config.cpp common\process.cpp build\obj\sfx.res /link $linkFlags $libs"
+    Add-Line "cl $flags /Fo:build\obj\ /Fe:build\bin\PackedSFX.exe sfx\main.cpp common\json.cpp common\util.cpp common\config.cpp common\process.cpp common\image.cpp build\obj\sfx.res /link $linkFlags $libs"
     Add-Check
     # The builder embeds a compressed copy of this complete template.
     Add-Line 'build\bin\rcpack.exe build\bin\PackedSFX.exe build\res\sfx_template.pkr'
@@ -70,7 +70,7 @@ if ($Target -in @('all', 'builder')) {
     Add-Line 'rc /nologo /fo build\obj\builder.res builder\builder.rc'
     Add-Check
     $builderSources = (Get-ChildItem (Join-Path $root 'builder') -Filter *.cpp | Sort-Object Name | ForEach-Object { 'builder\' + $_.Name }) -join ' '
-    $commonSources = 'common\json.cpp common\util.cpp common\config.cpp common\process.cpp common\peicon.cpp common\packer.cpp'
+    $commonSources = 'common\json.cpp common\util.cpp common\config.cpp common\process.cpp common\peicon.cpp common\packer.cpp common\image.cpp'
     Add-Line "cl $flags /Fo:build\obj\ /Fe:build\bin\Packed.exe $builderSources $commonSources build\obj\builder.res /link $linkFlags $libs"
     Add-Check
     Add-Line 'copy /y build\bin\Packed.exe dist\Packed.exe >nul'

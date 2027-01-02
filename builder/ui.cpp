@@ -420,6 +420,7 @@ void BuilderApp::RebuildUi() {
 
 void BuilderApp::RefreshAllUi() {
     if (!hwnd_ || controls_.empty()) return;
+    ResizeForCurrentPage();
     const bool visibleWindow = IsWindowVisible(hwnd_) && !IsIconic(hwnd_);
     // Update the whole pane while painting is locked, release the lock and
     // repaint synchronously.  With WS_CLIPCHILDREN removed from the frame the
@@ -635,6 +636,58 @@ void BuilderApp::RefreshAllUi() {
     check(IDC_SHOW_PROGRESS, state_.sfx.showProgress);
     check(IDC_SHOW_LOG, state_.sfx.showLog);
 
+    if (HWND imageTabs = Get(IDC_IMG_TAB)) TabCtrl_SetCurSel(imageTabs, imageTab_);
+    imageTab_ = std::max(0, std::min(3, imageTab_));
+    const auto& imageSlot = state_.sfx.images[static_cast<size_t>(imageTab_)];
+    check(IDC_IMG_ENABLED, imageSlot.enabled);
+    check(IDC_IMG_OPTIMIZE, state_.sfx.optimizeImages);
+    check(IDC_IMG_COMPRESS_OFF, !state_.sfx.optimizeImages);
+    check(IDC_IMG_LEVEL_SMALL, state_.sfx.imageCompressLevel == 0);
+    check(IDC_IMG_LEVEL_MEDIUM, state_.sfx.imageCompressLevel == 1);
+    check(IDC_IMG_LEVEL_LARGE, state_.sfx.imageCompressLevel == 2);
+    for (int id : {IDC_IMG_LEVEL_SMALL, IDC_IMG_LEVEL_MEDIUM, IDC_IMG_LEVEL_LARGE}) {
+        if (HWND r = Get(id)) EnableWindow(r, state_.sfx.optimizeImages);
+    }
+    std::wstring pathText;
+    if (!imageSlot.sourcePath.empty()) pathText = imageSlot.sourcePath;
+    else if (!imageSlot.fileName.empty()) pathText = imageSlot.fileName;
+    SetWindowTextW(Get(IDC_IMG_PATH), pathText.c_str());
+    auto kb = [](size_t bytes) {
+        wchar_t buf[48]{};
+        if (bytes < 1024) swprintf_s(buf, L"%zu B", bytes);
+        else swprintf_s(buf, L"%.1f KB", static_cast<double>(bytes) / 1024.0);
+        return std::wstring(buf);
+    };
+    static const wchar_t* kDirections[4] = {L"上", L"下", L"左", L"右"};
+    static const wchar_t* kLevelNames[3] = {L"小", L"中", L"大"};
+    std::wstring info;
+    if (imageSlot.imageBytes.empty() || imageSlot.fileName.empty()) {
+        info = std::wstring(L"方向：") + kDirections[imageTab_];
+        if (imageSlot.enabled) {
+            info += L"\r\n已启用，尚未选择图片。\r\n\r\n"
+                    L"解压窗口会显示“请添加图片”占位图。";
+        } else {
+            info += L"\r\n此方向图片未启用。\r\n\r\n"
+                    L"先勾选“启用该方向图片”，再选择图片。\r\n"
+                    L"未启用时不会在解压窗口显示。";
+        }
+    } else {
+        info = std::wstring(L"方向：") + kDirections[imageTab_] + L"\r\n文件：" + imageSlot.fileName;
+        info += L"\r\n原图：" + kb(imageSlot.originalBytes.empty() ? imageSlot.imageBytes.size()
+                                                                  : imageSlot.originalBytes.size());
+        if (state_.sfx.optimizeImages) {
+            info += L"\r\n处理后：" + kb(imageSlot.imageBytes.size()) + L"（" +
+                    kLevelNames[std::max(0, std::min(2, state_.sfx.imageCompressLevel))] + L"档）";
+        } else {
+            info += L"\r\n处理后：" + kb(imageSlot.imageBytes.size()) + L"（未压缩）";
+        }
+        info += imageSlot.enabled ? L"\r\n状态：将在解压窗口显示" : L"\r\n状态：已选择，暂未启用";
+    }
+    SetWindowTextW(Get(IDC_IMG_INFO), info.c_str());
+    for (int id : {IDC_IMG_PREVIEW, IDC_IMG_PATH, IDC_IMG_INFO}) {
+        if (HWND w = Get(id)) InvalidateRect(w, nullptr, TRUE);
+    }
+
     // ---- page 3: preset list -------------------------------------------------
     RefreshPresetList();
 
@@ -652,11 +705,13 @@ void BuilderApp::RefreshAllUi() {
         case 4: show = page_ == 0 && compTab_ == 2; break;
         case 5: show = page_ == 1 && sfxSubTab_ == 0; break;
         case 6: show = page_ == 1 && sfxSubTab_ == 1; break;
-        case 7: show = page_ == 2; break;
-        case 8: show = page_ == 2 && stageTab_ == 0; break;
-        case 9: show = page_ == 2 && stageTab_ == 1; break;
-        case 10: show = page_ == 2 && stageTab_ == 2; break;
+        case 7: show = page_ == 2 && themeSubTab_ == 0; break;
+        case 8: show = page_ == 2 && themeSubTab_ == 0 && stageTab_ == 0; break;
+        case 9: show = page_ == 2 && themeSubTab_ == 0 && stageTab_ == 1; break;
+        case 10: show = page_ == 2 && themeSubTab_ == 0 && stageTab_ == 2; break;
         case 11: show = page_ == 3; break;
+        case 13: show = page_ == 2 && themeSubTab_ == 1; break;
+        case 14: show = page_ == 2; break;
         default: break;
         }
         if ((IsWindowVisible(ctl) != FALSE) != show) ShowWindow(ctl, show ? SW_SHOWNA : SW_HIDE);
@@ -675,6 +730,32 @@ void BuilderApp::BuildFooter() {
     AddButton(IDC_PREV, L"上一步", 39, 307, 53, 19);
     AddButton(IDC_NEXT, L"下一步", 96, 307, 53, 19);
     AddButton(IDC_BUILD, L"开始打包", 292, 307, 68, 19);
+}
+
+void BuilderApp::ResizeForCurrentPage() {
+    if (!hwnd_) return;
+    RECT wr{}, cr{};
+    GetWindowRect(hwnd_, &wr);
+    GetClientRect(hwnd_, &cr);
+    const int targetClientH = S(kShortLogicalHeight);
+    if (cr.bottom - cr.top != targetClientH) {
+        const int outerH = wr.bottom - wr.top + (targetClientH - (cr.bottom - cr.top));
+        RECT work{};
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+        int y = wr.top;
+        if (y + outerH > work.bottom) y = std::max(work.top, work.bottom - outerH);
+        SetWindowPos(hwnd_, nullptr, wr.left, y, wr.right - wr.left, outerH,
+                     SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    const int fy = 307 + kContentOffsetY;
+    const struct { int id, x, w; } footers[] = {
+        {IDC_PREV, 39, 53}, {IDC_NEXT, 96, 53}, {IDC_BUILD, 292, 68}
+    };
+    for (const auto& f : footers) {
+        if (HWND b = Get(f.id)) {
+            SetWindowPos(b, nullptr, S(f.x), S(fy), S(f.w), S(19), SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
 }
 
 void BuilderApp::RefreshSourceStatus() {
@@ -1179,6 +1260,38 @@ void BuilderApp::BuildPage2() {
     HWND tab = AddTab(IDC_UI_TAB, 46, 49, 308, 109, {L"解压开始", L"解压中途", L"解压结束"}, stageTab_);
     SetTabSizes(tab, {67, 65, 65}, 20);
     BuildStageTab();
+
+    // ---- four directions of pictures shown by the SFX dialog --------------
+    buildGroup_ = 13;
+    // The picture editor is a second sub-page, selected with the same << / >>
+    // buttons as page 1.  Its controls stay inside the normal compact window.
+    AddGroup(0, L"界面图片", 39, 8, 321, 254);
+    HWND imageTabs = AddTab(IDC_IMG_TAB, 46, 22, 308, 234,
+                            {L"上", L"下", L"左", L"右"}, imageTab_);
+    SetTabSizes(imageTabs, {46, 46, 46, 46}, 20);
+    AddCheck(IDC_IMG_ENABLED, L"启用该方向图片", 56, 56, 130, 19);
+    AddStatic(0, L"图片链接", 56, 79, 50, 19, SS_CENTERIMAGE);
+    HWND imagePath = AddEdit(IDC_IMG_PATH, L"", 109, 79, 140, 19);
+    if (imagePath) {
+        SendMessageW(imagePath, EM_SETCUEBANNER, TRUE,
+                     reinterpret_cast<LPARAM>(L"未选择图片，可直接输入文件路径"));
+    }
+    AddButton(IDC_IMG_CHOOSE, L"选择图片…", 254, 78, 82, 21);
+    AddStatic(IDC_IMG_PREVIEW, L"", 56, 104, 120, 84, SS_OWNERDRAW);
+    AddStatic(IDC_IMG_INFO, L"", 184, 103, 158, 87, SS_LEFT);
+    AddRadio(IDC_IMG_OPTIMIZE, L"启用压缩", 56, 195, 78, 19, true);
+    AddRadio(IDC_IMG_COMPRESS_OFF, L"不压缩", 143, 195, 70, 19, false);
+    AddStatic(0, L"压缩程度", 56, 217, 56, 19, SS_CENTERIMAGE);
+    AddRadio(IDC_IMG_LEVEL_SMALL, L"小（轻）", 117, 217, 54, 19, true);
+    AddRadio(IDC_IMG_LEVEL_MEDIUM, L"中（推荐）", 181, 217, 82, 19, false);
+    AddRadio(IDC_IMG_LEVEL_LARGE, L"大（强）", 263, 217, 64, 19, false);
+    AddStatic(0, L"三档均会移除 EXIF 等元数据，并重新编码图片。", 56, 238, 290, 16, SS_LEFT);
+
+    buildGroup_ = 14;
+    AddGroup(0, L"", 39, 265, 321, 33);
+    AddButton(IDC_THEME_SUB_PREV, L"<<", 174, 275, 24, 19);
+    AddButton(IDC_THEME_SUB_NEXT, L">>", 202, 275, 24, 19);
+    buildGroup_ = 7;
 }
 
 void BuilderApp::BuildStageTab() {
@@ -1308,6 +1421,14 @@ void BuilderApp::SyncFromUi() {
     if (Get(IDC_ALLOW_PATH)) state_.sfx.allowPathSelect = IsChecked(IDC_ALLOW_PATH);
     if (Get(IDC_SHOW_PROGRESS)) state_.sfx.showProgress = IsChecked(IDC_SHOW_PROGRESS);
     if (Get(IDC_SHOW_LOG)) state_.sfx.showLog = IsChecked(IDC_SHOW_LOG);
+    if (Get(IDC_IMG_ENABLED)) {
+        const int direction = std::max(0, std::min(3, imageTab_));
+        state_.sfx.images[static_cast<size_t>(direction)].enabled = IsChecked(IDC_IMG_ENABLED);
+        state_.sfx.optimizeImages = IsChecked(IDC_IMG_OPTIMIZE);
+        if (IsChecked(IDC_IMG_LEVEL_SMALL)) state_.sfx.imageCompressLevel = 0;
+        else if (IsChecked(IDC_IMG_LEVEL_MEDIUM)) state_.sfx.imageCompressLevel = 1;
+        else if (IsChecked(IDC_IMG_LEVEL_LARGE)) state_.sfx.imageCompressLevel = 2;
+    }
 
     if (HWND list = Get(IDC_PRESET_LIST)) {
         selectedPreset_ = ListView_GetNextItem(list, -1, LVNI_SELECTED);
